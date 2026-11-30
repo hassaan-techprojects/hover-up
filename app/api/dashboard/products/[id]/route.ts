@@ -93,6 +93,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       include: {
         images: true,
         variants: { include: { images: true, inventory: true } },
+        attributes: { include: { attributeValue: { select: { id: true, termType: true } } } },
       },
     });
     if (!existing) return NextResponse.json({ error: "Product not found." }, { status: 404 });
@@ -213,6 +214,19 @@ export async function PUT(request: NextRequest, context: RouteContext) {
           productId: id, ...image, isPrimary: retainedImages.length === 0 && index === 0,
         })) });
       }
+      const existingProductAttributes = await tx.productAttribute.findMany({
+        where: { productId: id },
+        select: { attributeValue: { select: { id: true, termType: true } } },
+      });
+      const retainedNonColourIds = existingProductAttributes
+        .filter((item) => item.attributeValue.termType !== "COLOR")
+        .map((item) => item.attributeValue.id);
+      const nextAttributeIds = [...new Set([...retainedNonColourIds, ...validTermIds])];
+      await tx.productAttribute.deleteMany({ where: { productId: id } });
+      if (nextAttributeIds.length) {
+        await tx.productAttribute.createMany({ data: nextAttributeIds.map((attributeValueId) => ({ productId: id, attributeValueId })) });
+      }
+
       const submittedVariantIds = new Set(colourVariations.map((v) => v.id).filter((v): v is string => Boolean(v)));
       for (const oldVariant of existing.variants) {
         if (!submittedVariantIds.has(oldVariant.id) && !colourVariations.some((v) => !v.id && v.termId === (oldVariant.attributes as any)?.[Object.keys((oldVariant.attributes as object) ?? {})[0]]?.id)) {
