@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   AlertCircle,
   FolderOpen,
+  Trash2,
 } from "lucide-react";
 
 type Category = {
@@ -37,6 +38,7 @@ export default function CategoriesPage() {
 
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
@@ -109,6 +111,40 @@ export default function CategoriesPage() {
 
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
+    }
+  }
+
+  async function handleDelete(category: Category) {
+    const confirmed = window.confirm(
+      `Delete "${category.name}"? Products will remain in your store, but this category will be removed from them.`
+    );
+
+    if (!confirmed) return;
+
+    setError("");
+    setSuccess("");
+
+    try {
+      setDeletingId(category.id);
+
+      const response = await fetch("/api/dashboard/categories", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: category.id }),
+      });
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.error || "Unable to delete category");
+      }
+
+      setSuccess("Category deleted successfully.");
+      await loadCategories();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Unable to delete category.");
+    } finally {
+      setDeletingId(null);
     }
   }
 
@@ -430,6 +466,21 @@ export default function CategoriesPage() {
                     <p className="mt-1 truncate text-[10px] text-[#aaa39a]">
                       /{category.slug}
                     </p>
+
+                    <button
+                      type="button"
+                      onClick={() => void handleDelete(category)}
+                      disabled={deletingId === category.id}
+                      className="mt-3 inline-flex h-8 items-center justify-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-[10px] font-medium text-red-600 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
+                      aria-label={`Delete ${category.name}`}
+                    >
+                      {deletingId === category.id ? (
+                        <Loader2 size={12} className="animate-spin" />
+                      ) : (
+                        <Trash2 size={12} />
+                      )}
+                      {deletingId === category.id ? "Deleting..." : "Delete"}
+                    </button>
                   </div>
                 </div>
               ))}
