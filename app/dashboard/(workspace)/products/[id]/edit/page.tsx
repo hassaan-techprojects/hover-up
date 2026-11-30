@@ -32,7 +32,6 @@ export default function EditProductPage() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [attributes, setAttributes] = useState<Attribute[]>([]);
   const [variants, setVariants] = useState<ProductVariant[]>([]);
-  const [selectedColourIds, setSelectedColourIds] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
@@ -84,7 +83,6 @@ export default function EditProductPage() {
           };
         });
         setVariants(loadedVariants);
-        setSelectedColourIds(loadedVariants.map((variant) => variant.termId).filter(Boolean));
         setName(item.name);
         setSlug(item.slug);
         setDescription(item.description ?? "");
@@ -158,7 +156,6 @@ export default function EditProductPage() {
       comparePrice: "", stock: 0, attributes: {}, images: [], newImages: [],
       isMainColour: current.length === 0,
     }]);
-    setSelectedColourIds((current) => [...current, term.id]);
   }
 
   function removeColour(termId: string) {
@@ -167,7 +164,6 @@ export default function EditProductPage() {
       if (next.length && !next.some((variant) => variant.isMainColour)) next[0].isMainColour = true;
       return next;
     });
-    setSelectedColourIds((current) => current.filter((id) => id !== termId));
   }
 
   function addVariantImages(termId: string, files: FileList | null) {
@@ -286,7 +282,6 @@ export default function EditProductPage() {
                 <button type="button" onClick={() => {
                   const allColours = attributes.flatMap((attribute) => attribute.values.filter((term) => term.termType === "COLOR"));
                   allColours.forEach((term) => addAvailableColour(term));
-                  setSelectedColourIds(allColours.map((term) => term.id));
                 }} className="rounded-lg border border-[#e7e4de] px-3 py-2 text-xs font-medium hover:bg-gray-50">Select All Existing Colours</button>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
