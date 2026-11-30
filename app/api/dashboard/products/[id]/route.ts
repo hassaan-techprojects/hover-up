@@ -229,7 +229,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
 
       const submittedVariantIds = new Set(colourVariations.map((v) => v.id).filter((v): v is string => Boolean(v)));
       for (const oldVariant of existing.variants) {
-        if (!submittedVariantIds.has(oldVariant.id) && !colourVariations.some((v) => !v.id && v.termId === (oldVariant.attributes as any)?.[Object.keys((oldVariant.attributes as object) ?? {})[0]]?.id)) {
+        if (!submittedVariantIds.has(oldVariant.id)) {
           await tx.productVariant.delete({ where: { id: oldVariant.id } });
         }
       }
