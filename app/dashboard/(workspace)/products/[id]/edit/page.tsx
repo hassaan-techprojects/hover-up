@@ -7,11 +7,17 @@ import { ArrowLeft, ImagePlus, Save, X } from "lucide-react";
 
 type ProductImage = { id: string; url: string; altText: string | null; isPrimary: boolean; sortOrder: number };
 type Category = { id: string; name: string; slug: string };
+type AttributeTerm = { id: string; value: string; termType: "COLOR" | "SIZE"; sizeSymbol?: string | null };
+type Attribute = { id: string; name: string; values: AttributeTerm[] };
+type ProductVariant = {
+  id?: string; name: string; sku: string; price: string; comparePrice: string; stock: number;
+  attributes: Record<string, any>; images: ProductImage[]; newImages: NewImage[]; termId: string; isMainColour: boolean;
+};
 type Product = {
   id: string; name: string; slug: string; description: string | null; sku: string | null;
   price: string; comparePrice: string; stock: number; status: "DRAFT" | "ACTIVE" | "ARCHIVED";
   metaTitle: string | null; metaDescription: string | null; isFeatured: boolean;
-  images: ProductImage[]; categoryIds: string[]; hasVariants: boolean;
+  images: ProductImage[]; categoryIds: string[]; hasVariants: boolean; variants: Omit<ProductVariant, "newImages" | "termId" | "isMainColour">[];
 };
 type NewImage = { file: File; preview: string; altText: string };
 
@@ -24,6 +30,9 @@ export default function EditProductPage() {
   const productId = params.id;
   const [product, setProduct] = useState<Product | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [attributes, setAttributes] = useState<Attribute[]>([]);
+  const [variants, setVariants] = useState<ProductVariant[]>([]);
+  const [selectedColourIds, setSelectedColourIds] = useState<string[]>([]);
   const [name, setName] = useState("");
   const [slug, setSlug] = useState("");
   const [description, setDescription] = useState("");
@@ -50,13 +59,32 @@ export default function EditProductPage() {
           fetch(`/api/dashboard/products/${productId}`, { cache: "no-store" }),
           fetch("/api/dashboard/categories", { cache: "no-store" }),
         ]);
-        const [productData, categoryData] = await Promise.all([productResponse.json(), categoryResponse.json()]);
+        const [productData, categoryData, attributeData] = await Promise.all([productResponse.json(), categoryResponse.json(), fetch("/api/dashboard/attributes", { cache: "no-store" }).then((r) => r.json())]);
         if (!productResponse.ok) throw new Error(productData.error || "Unable to load this product.");
         if (!categoryResponse.ok) throw new Error(categoryData.error || "Unable to load categories.");
         if (!active) return;
         const item: Product = productData.product;
         setProduct(item);
         setCategories(categoryData.categories ?? []);
+        setAttributes(attributeData.attributes ?? []);
+        const loadedVariants: ProductVariant[] = (item.variants ?? []).map((variant: any) => {
+          const attrs = variant.attributes ?? {};
+          const colourTerm = Object.values(attrs).find((value: any) => value && typeof value === "object" && value.id && !("isMainColour" in value)) as any;
+          return {
+            ...variant,
+            regularPrice: variant.comparePrice || variant.price || "",
+            salePrice: variant.comparePrice ? variant.price : "",
+            price: variant.price || "",
+            comparePrice: variant.comparePrice || "",
+            stock: Number(variant.stock ?? 0),
+            images: variant.images ?? [],
+            newImages: [],
+            termId: colourTerm?.id ?? "",
+            isMainColour: Boolean(attrs.isMainColour),
+          };
+        });
+        setVariants(loadedVariants);
+        setSelectedColourIds(loadedVariants.map((variant) => variant.termId).filter(Boolean));
         setName(item.name);
         setSlug(item.slug);
         setDescription(item.description ?? "");
@@ -122,6 +150,38 @@ export default function EditProductPage() {
     setSelectedCategories((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   }
 
+
+  function addAvailableColour(term: AttributeTerm) {
+    if (variants.some((variant) => variant.termId === term.id)) return;
+    setVariants((current) => [...current, {
+      name: term.value, termId: term.id, sku: "", price: "", regularPrice: "", salePrice: "",
+      comparePrice: "", stock: 0, attributes: {}, images: [], newImages: [],
+      isMainColour: current.length === 0,
+    }]);
+    setSelectedColourIds((current) => [...current, term.id]);
+  }
+
+  function removeColour(termId: string) {
+    setVariants((current) => {
+      const next = current.filter((variant) => variant.termId !== termId);
+      if (next.length && !next.some((variant) => variant.isMainColour)) next[0].isMainColour = true;
+      return next;
+    });
+    setSelectedColourIds((current) => current.filter((id) => id !== termId));
+  }
+
+  function addVariantImages(termId: string, files: FileList | null) {
+    if (!files) return;
+    const selected = Array.from(files);
+    if (selected.some((file) => !["image/jpeg", "image/png", "image/webp"].includes(file.type) || file.size > 5 * 1024 * 1024)) {
+      setError("Colour images must be JPG, PNG or WEBP and no larger than 5 MB each.");
+      return;
+    }
+    setVariants((current) => current.map((variant) => variant.termId === termId
+      ? { ...variant, newImages: [...variant.newImages, ...selected.map((file) => ({ file, preview: URL.createObjectURL(file), altText: file.name }))] }
+      : variant));
+  }
+
   async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
@@ -149,6 +209,21 @@ export default function EditProductPage() {
       form.set("metaTitle", metaTitle);
       form.set("metaDescription", metaDescription);
       form.set("isFeatured", String(isFeatured));
+      const colourMetadata = variants.map((variant) => ({
+        id: variant.id,
+        termId: variant.termId,
+        name: variant.name,
+        sku: variant.sku,
+        regularPrice: variant.regularPrice || variant.price,
+        salePrice: variant.salePrice || variant.price,
+        stock: String(variant.stock),
+        isMainColour: variant.isMainColour,
+        attributes: variant.attributes,
+        existingImageIds: variant.images.map((image) => image.id),
+        imageCount: variant.newImages.length,
+      }));
+      form.set("colourVariations", JSON.stringify(colourMetadata));
+      variants.forEach((variant) => variant.newImages.forEach((image) => form.append("colourImages", image.file)));
       newImages.forEach((image) => form.append("productImages", image.file));
 
       const response = await fetch(`/api/dashboard/products/${productId}`, { method: "PUT", body: form });
@@ -202,6 +277,39 @@ export default function EditProductPage() {
                 <label className={labelClass}>Stock quantity<input className={inputClass} type="number" min="0" step="1" value={stock} onChange={(e) => setStock(e.target.value)} disabled={product?.hasVariants} /></label>
                 {product?.hasVariants && <p className="self-end text-xs text-amber-700">This product has variations. Variant stock is preserved and must be managed in the variations section.</p>}
               </div>
+            </section>
+
+
+            <section className="rounded-xl border border-[#e9e7e2] bg-white p-5 sm:p-6">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div><h2 className="text-base font-semibold">Colour variations</h2><p className="mt-1 text-xs text-gray-500">Existing colours and their saved details are loaded below. Add newly created colours without replacing existing ones.</p></div>
+                <button type="button" onClick={() => {
+                  const colourAttribute = attributes.find((attribute) => attribute.values.some((term) => term.termType === "COLOR"));
+                  if (colourAttribute) setSelectedColourIds(colourAttribute.values.filter((term) => term.termType === "COLOR").map((term) => term.id));
+                }} className="rounded-lg border border-[#e7e4de] px-3 py-2 text-xs font-medium hover:bg-gray-50">Select All Existing Colours</button>
+              </div>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {attributes.flatMap((attribute) => attribute.values.filter((term) => term.termType === "COLOR").map((term) => {
+                  const added = variants.some((variant) => variant.termId === term.id);
+                  return <button key={term.id} type="button" onClick={() => added ? undefined : addAvailableColour(term)} disabled={added} className={`rounded-full border px-3 py-1.5 text-xs ${added ? "border-black bg-black text-white" : "border-[#dedbd4] bg-white text-gray-700 hover:border-black"}`}>{term.value}{added ? " ✓" : " +"}</button>;
+                }))}
+              </div>
+              {variants.length === 0 ? <p className="mt-5 rounded-lg bg-[#faf9f7] p-4 text-sm text-gray-500">No colour variations are currently attached to this product. Select colours above to add them.</p> : <div className="mt-5 space-y-5">
+                {variants.map((variant) => <div key={variant.termId} className="rounded-lg border border-[#e9e7e2] p-4">
+                  <div className="flex items-center justify-between gap-3"><div className="flex items-center gap-2"><h3 className="font-medium">{variant.name}</h3>{variant.isMainColour && <span className="rounded bg-black px-2 py-1 text-[10px] text-white">Main colour</span>}</div><button type="button" onClick={() => removeColour(variant.termId)} className="text-xs text-red-600 underline">Remove colour</button></div>
+                  <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                    <label className={labelClass}>Variation SKU<input className={inputClass} value={variant.sku} onChange={(e) => setVariants((current) => current.map((v) => v.termId === variant.termId ? { ...v, sku: e.target.value } : v))} /></label>
+                    <label className={labelClass}>Regular price (₹)<input className={inputClass} type="number" min="0" step="0.01" value={variant.regularPrice} onChange={(e) => setVariants((current) => current.map((v) => v.termId === variant.termId ? { ...v, regularPrice: e.target.value } : v))} /></label>
+                    <label className={labelClass}>Sale price (₹)<input className={inputClass} type="number" min="0" step="0.01" value={variant.salePrice} onChange={(e) => setVariants((current) => current.map((v) => v.termId === variant.termId ? { ...v, salePrice: e.target.value } : v))} /></label>
+                    <label className={labelClass}>Stock<input className={inputClass} type="number" min="0" step="1" value={variant.stock} onChange={(e) => setVariants((current) => current.map((v) => v.termId === variant.termId ? { ...v, stock: Number(e.target.value) } : v))} /></label>
+                  </div>
+                  <div className="mt-4 flex flex-wrap items-center gap-3"><label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-[#e7e4de] px-3 py-2 text-xs"><ImagePlus size={14}/> Add colour images<input className="hidden" type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={(e) => addVariantImages(variant.termId, e.target.files)} /></label><button type="button" onClick={() => setVariants((current) => current.map((v) => ({ ...v, isMainColour: v.termId === variant.termId })))} className="text-xs underline">Set as main colour</button></div>
+                  <div className="mt-3 grid grid-cols-3 gap-2 sm:grid-cols-5">
+                    {variant.images.map((image) => <div key={image.id} className="relative aspect-square overflow-hidden rounded border"><img src={image.url} alt={image.altText || variant.name} className="h-full w-full object-contain"/><button type="button" onClick={() => setVariants((current) => current.map((v) => v.termId === variant.termId ? { ...v, images: v.images.filter((item) => item.id !== image.id) } : v))} className="absolute right-1 top-1 rounded-full bg-white p-1 text-red-600"><X size={12}/></button></div>)}
+                    {variant.newImages.map((image, index) => <div key={image.preview} className="relative aspect-square overflow-hidden rounded border"><img src={image.preview} alt={image.altText} className="h-full w-full object-contain"/><button type="button" onClick={() => setVariants((current) => current.map((v) => v.termId === variant.termId ? { ...v, newImages: v.newImages.filter((_, i) => i !== index) } : v))} className="absolute right-1 top-1 rounded-full bg-white p-1 text-red-600"><X size={12}/></button></div>)}
+                  </div>
+                </div>)}
+              </div>}
             </section>
 
             <section className="rounded-xl border border-[#e9e7e2] bg-white p-5 sm:p-6">
