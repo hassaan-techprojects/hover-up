@@ -243,7 +243,7 @@ export async function PUT(request: NextRequest, context: RouteContext) {
           throw new Error("Enter valid colour prices and stock.");
         }
         const old = variation.id ? existing.variants.find((v) => v.id === variation.id) : null;
-        const attrs = { ...(variation.attributes ?? {}), [term.attributeId]: { id: term.id, value: term.value }, isMainColour: Boolean(variation.isMainColour) };
+        const attrs: any = { ...(variation.attributes ?? {}), [term.attributeId]: { id: term.id, value: term.value }, isMainColour: Boolean(variation.isMainColour) };
         const variantData = {
           name: term.value, sku: variation.sku?.trim() || null,
           price: sale, comparePrice: sale < regular ? regular : null,
