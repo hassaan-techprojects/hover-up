@@ -43,7 +43,13 @@ export async function GET(_request: NextRequest, context: RouteContext) {
         images: { orderBy: { sortOrder: "asc" } },
         categories: { include: { category: { select: { id: true, name: true, slug: true } } } },
         inventories: { where: { variantId: null }, take: 1 },
-        variants: { select: { id: true } },
+        variants: {
+          include: {
+            images: { orderBy: { sortOrder: "asc" } },
+            inventory: true,
+          },
+          orderBy: { createdAt: "asc" },
+        },
       },
     });
     if (!product) return NextResponse.json({ error: "Product not found." }, { status: 404 });
@@ -55,6 +61,19 @@ export async function GET(_request: NextRequest, context: RouteContext) {
       stock: product.inventories[0]?.quantity ?? 0,
       categoryIds: product.categories.map((item) => item.categoryId),
       hasVariants: product.variants.length > 0,
+      variants: product.variants.map((variant) => ({
+        id: variant.id,
+        name: variant.name,
+        sku: variant.sku ?? "",
+        price: variant.price?.toString() ?? "",
+        comparePrice: variant.comparePrice?.toString() ?? "",
+        stock: variant.inventory?.quantity ?? variant.stock ?? 0,
+        attributes: variant.attributes ?? {},
+        images: variant.images.map((image) => ({
+          id: image.id, url: image.url, altText: image.altText,
+          isPrimary: image.isPrimary, sortOrder: image.sortOrder,
+        })),
+      })),
     }});
   } catch (error) {
     console.error("Product GET error:", error);
@@ -70,7 +89,11 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     const { id } = await context.params;
     const form = await request.formData();
     const existing = await prisma.product.findUnique({
-      where: { id }, include: { images: true, variants: { select: { id: true } } },
+      where: { id },
+      include: {
+        images: true,
+        variants: { include: { images: true, inventory: true } },
+      },
     });
     if (!existing) return NextResponse.json({ error: "Product not found." }, { status: 404 });
 
@@ -88,6 +111,12 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     const retainedImages = JSON.parse(String(form.get("existingImages") ?? "[]")) as { id: string; altText?: string; isPrimary?: boolean; sortOrder?: number }[];
     const newImageMeta = JSON.parse(String(form.get("newImages") ?? "[]")) as { altText?: string }[];
     const files = form.getAll("productImages").filter((entry): entry is File => entry instanceof File);
+    const colourVariations = JSON.parse(String(form.get("colourVariations") ?? "[]")) as Array<{
+      id?: string; termId: string; name: string; sku?: string; regularPrice: string;
+      salePrice: string; stock: string; isMainColour?: boolean; attributes: Record<string, unknown>;
+      existingImageIds?: string[]; imageCount?: number;
+    }>;
+    const colourFiles = form.getAll("colourImages").filter((entry): entry is File => entry instanceof File);
 
     if (!name || !slug) return NextResponse.json({ error: "Product title and permalink are required." }, { status: 400 });
     if (!Number.isFinite(regularPrice) || regularPrice < 0 || !Number.isFinite(salePrice) || salePrice < 0 || salePrice > regularPrice) {
@@ -99,6 +128,9 @@ export async function PUT(request: NextRequest, context: RouteContext) {
       return NextResponse.json({ error: "Invalid product information or too many images." }, { status: 400 });
     }
     if (files.length !== newImageMeta.length) return NextResponse.json({ error: "Image information does not match uploaded files." }, { status: 400 });
+    if (!Array.isArray(colourVariations) || colourVariations.reduce((n, v) => n + (v.imageCount ?? 0), 0) !== colourFiles.length) {
+      return NextResponse.json({ error: "Colour image information does not match uploaded files." }, { status: 400 });
+    }
 
     const [duplicateSlug, duplicateSku, validCategories] = await Promise.all([
       prisma.product.findFirst({ where: { slug, NOT: { id } }, select: { id: true } }),
@@ -128,6 +160,26 @@ export async function PUT(request: NextRequest, context: RouteContext) {
     }
     const imageCount = retainedImages.length + uploaded.length;
     if (imageCount > 20) throw new Error("You can keep a maximum of 20 product images.");
+
+    const validTermIds = [...new Set(colourVariations.map((v) => v.termId).filter(Boolean))];
+    const validTerms = validTermIds.length ? await prisma.attributeValue.findMany({
+      where: { id: { in: validTermIds }, termType: "COLOR" }, select: { id: true, value: true, attributeId: true },
+    }) : [];
+    if (validTerms.length !== validTermIds.length) return NextResponse.json({ error: "One or more selected colours are invalid." }, { status: 400 });
+    const existingVariantIds = new Set(existing.variants.map((v) => v.id));
+    if (colourVariations.some((v) => v.id && !existingVariantIds.has(v.id))) return NextResponse.json({ error: "A variation does not belong to this product." }, { status: 400 });
+    const variantUploads: Array<Array<{ storageKey: string; url: string; altText: string | null; sortOrder: number }>> = [];
+    let colourOffset = 0;
+    for (const variation of colourVariations) {
+      const batch: Array<{ storageKey: string; url: string; altText: string | null; sortOrder: number }> = [];
+      for (let i = 0; i < (variation.imageCount ?? 0); i++) {
+        const image = await uploadImage(colourFiles[colourOffset], colourFiles[colourOffset].name, i);
+        uploadedKeys.push(image.storageKey);
+        batch.push(image);
+        colourOffset++;
+      }
+      variantUploads.push(batch);
+    }
 
     const updated = await prisma.$transaction(async (tx) => {
       const product = await tx.product.update({
@@ -161,7 +213,47 @@ export async function PUT(request: NextRequest, context: RouteContext) {
           productId: id, ...image, isPrimary: retainedImages.length === 0 && index === 0,
         })) });
       }
-      if (existing.variants.length === 0) {
+      const submittedVariantIds = new Set(colourVariations.map((v) => v.id).filter((v): v is string => Boolean(v)));
+      for (const oldVariant of existing.variants) {
+        if (!submittedVariantIds.has(oldVariant.id) && !colourVariations.some((v) => !v.id && v.termId === (oldVariant.attributes as any)?.[Object.keys((oldVariant.attributes as object) ?? {})[0]]?.id)) {
+          await tx.productVariant.delete({ where: { id: oldVariant.id } });
+        }
+      }
+      for (let index = 0; index < colourVariations.length; index++) {
+        const variation = colourVariations[index];
+        const term = validTerms.find((item) => item.id === variation.termId)!;
+        const regular = Number(variation.regularPrice || 0);
+        const sale = Number(variation.salePrice || variation.regularPrice || 0);
+        const quantity = Number(variation.stock || 0);
+        if (!Number.isFinite(regular) || !Number.isFinite(sale) || sale > regular || !Number.isInteger(quantity) || quantity < 0) {
+          throw new Error("Enter valid colour prices and stock.");
+        }
+        const old = variation.id ? existing.variants.find((v) => v.id === variation.id) : null;
+        const attrs = { ...(variation.attributes ?? {}), [term.attributeId]: { id: term.id, value: term.value }, isMainColour: Boolean(variation.isMainColour) };
+        const variantData = {
+          name: term.value, sku: variation.sku?.trim() || null,
+          price: sale, comparePrice: sale < regular ? regular : null,
+          stock: quantity, attributes: attrs, isActive: true,
+        };
+        let variantId = old?.id;
+        if (old) {
+          await tx.productVariant.update({ where: { id: old.id }, data: variantData });
+          const inventory = await tx.inventory.findFirst({ where: { variantId: old.id } });
+          if (inventory) await tx.inventory.update({ where: { id: inventory.id }, data: { quantity } });
+          else await tx.inventory.create({ data: { productId: id, variantId: old.id, quantity } });
+          const keep = new Set(variation.existingImageIds ?? []);
+          await tx.productVariantImage.deleteMany({ where: { variantId: old.id, id: { notIn: [...keep] } } });
+        } else {
+          const created = await tx.productVariant.create({ data: { productId: id, ...variantData } });
+          variantId = created.id;
+          await tx.inventory.create({ data: { productId: id, variantId, quantity } });
+        }
+        const uploads = variantUploads[index] ?? [];
+        if (uploads.length && variantId) await tx.productVariantImage.createMany({ data: uploads.map((image, imageIndex) => ({
+          variantId: variantId!, ...image, isPrimary: (old?.images.length ?? 0) === 0 && imageIndex === 0,
+        })) });
+      }
+      if (colourVariations.length === 0 && existing.variants.length === 0) {
         const inventory = await tx.inventory.findFirst({ where: { productId: id, variantId: null } });
         if (inventory) await tx.inventory.update({ where: { id: inventory.id }, data: { quantity: stock } });
         else await tx.inventory.create({ data: { productId: id, quantity: stock } });
