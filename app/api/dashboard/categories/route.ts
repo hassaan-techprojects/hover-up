@@ -1,7 +1,7 @@
 
 import { NextResponse } from "next/server";
 import { randomUUID } from "crypto";
-import { PutObjectCommand } from "@aws-sdk/client-s3";
+import { DeleteObjectCommand, PutObjectCommand } from "@aws-sdk/client-s3";
 import { getServerSession } from "next-auth";
 
 import { authOptions } from "@/lib/auth";
@@ -211,6 +211,79 @@ export async function POST(request: Request) {
 
     return NextResponse.json(
       { error: "Unable to create category. Please try again." },
+      { status: 500 }
+    );
+  }
+}
+
+ 
+export async function DELETE(request: Request) {
+  try {
+    const session = await getServerSession(authOptions);
+
+    if (!session?.user?.email) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { email: session.user.email },
+      select: { role: true, isActive: true },
+    });
+
+    if (!user || user.role !== "ADMIN" || !user.isActive) {
+      return NextResponse.json(
+        { error: "Only active admins can delete categories" },
+        { status: 403 }
+      );
+    }
+
+    const body = await request.json();
+    const id = typeof body.id === "string" ? body.id.trim() : "";
+
+    if (!id) {
+      return NextResponse.json(
+        { error: "Category ID is required" },
+        { status: 400 }
+      );
+    }
+
+    const category = await prisma.category.findUnique({
+      where: { id },
+      select: { id: true, name: true, storageKey: true },
+    });
+
+    if (!category) {
+      return NextResponse.json(
+        { error: "Category not found" },
+        { status: 404 }
+      );
+    }
+
+    // Prisma cascades only the category-product links; products themselves remain intact.
+    await prisma.category.delete({ where: { id } });
+
+    if (category.storageKey) {
+      try {
+        await s3.send(
+          new DeleteObjectCommand({
+            Bucket: storageBucket,
+            Key: category.storageKey,
+          })
+        );
+      } catch (storageError) {
+        console.error("Category image cleanup error:", storageError);
+      }
+    }
+
+    return NextResponse.json({
+      message: "Category deleted successfully",
+      categoryId: category.id,
+    });
+  } catch (error) {
+    console.error("Delete category error:", error);
+
+    return NextResponse.json(
+      { error: "Unable to delete category. Please try again." },
       { status: 500 }
     );
   }
