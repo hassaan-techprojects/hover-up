@@ -284,8 +284,9 @@ export default function EditProductPage() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div><h2 className="text-base font-semibold">Colour variations</h2><p className="mt-1 text-xs text-gray-500">Existing colours and their saved details are loaded below. Add newly created colours without replacing existing ones.</p></div>
                 <button type="button" onClick={() => {
-                  const colourAttribute = attributes.find((attribute) => attribute.values.some((term) => term.termType === "COLOR"));
-                  if (colourAttribute) setSelectedColourIds(colourAttribute.values.filter((term) => term.termType === "COLOR").map((term) => term.id));
+                  const allColours = attributes.flatMap((attribute) => attribute.values.filter((term) => term.termType === "COLOR"));
+                  allColours.forEach((term) => addAvailableColour(term));
+                  setSelectedColourIds(allColours.map((term) => term.id));
                 }} className="rounded-lg border border-[#e7e4de] px-3 py-2 text-xs font-medium hover:bg-gray-50">Select All Existing Colours</button>
               </div>
               <div className="mt-4 flex flex-wrap gap-2">
