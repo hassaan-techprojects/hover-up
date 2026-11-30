@@ -41,6 +41,8 @@ type Product = {
   variants: {
     id: string;
     name: string;
+    price: number | string;
+    comparePrice: number | string | null;
     attributes: unknown;
     images: ProductImage[];
     inventory: {
@@ -87,8 +89,8 @@ function ProductCard({ product }: { product: Product }) {
   const images = mainColourImages.length > 0 ? mainColourImages : (product.images ?? []);
   const currentImage = images[imageIndex];
 
-  const price = Number(product.price);
-  const comparePrice = Number(product.comparePrice ?? 0);
+  const price = Number(mainColourVariant?.price ?? product.price);
+  const comparePrice = Number(mainColourVariant?.comparePrice ?? product.comparePrice ?? 0);
   const discount = getDiscount(price, comparePrice);
 
   function previousImage() {
