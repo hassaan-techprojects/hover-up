@@ -185,6 +185,10 @@ export async function GET() {
             },
           },
         },
+        variants: {
+          select: { price: true, comparePrice: true, attributes: true, isActive: true },
+          where: { isActive: true },
+        },
       },
 
       orderBy: {
@@ -192,7 +196,18 @@ export async function GET() {
       },
     });
 
-    return NextResponse.json({ products });
+    const displayProducts = products.map((product) => {
+      const mainVariant = product.variants.find((variant) =>
+        Boolean((variant.attributes as { isMainColour?: boolean } | null)?.isMainColour)
+      );
+      const selectedVariant = mainVariant ?? product.variants[0];
+      return {
+        ...product,
+        price: selectedVariant?.price ?? product.price,
+        comparePrice: selectedVariant?.comparePrice ?? product.comparePrice,
+      };
+    });
+    return NextResponse.json({ products: displayProducts });
   } catch (error) {
     console.error("Products GET error:", error);
 
