@@ -10,7 +10,7 @@ type Category = { id: string; name: string; slug: string };
 type AttributeTerm = { id: string; value: string; termType: "COLOR" | "SIZE"; sizeSymbol?: string | null };
 type Attribute = { id: string; name: string; values: AttributeTerm[] };
 type ProductVariant = {
-  id?: string; name: string; sku: string; price: string; comparePrice: string; stock: number;
+  id?: string; name: string; sku: string; price: string; comparePrice: string; regularPrice: string; salePrice: string; stock: number;
   attributes: Record<string, any>; images: ProductImage[]; newImages: NewImage[]; termId: string; isMainColour: boolean;
 };
 type Product = {
