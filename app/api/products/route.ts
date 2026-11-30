@@ -41,6 +41,8 @@ export async function GET() {
           select: {
             id: true,
             name: true,
+            price: true,
+            comparePrice: true,
             attributes: true,
             images: {
               select: {
